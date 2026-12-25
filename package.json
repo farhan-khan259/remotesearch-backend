@@ -4,8 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "start": "node init && node src/server.js",
+    "dev": "node init && node --watch src/server.js",
     "seed": "node src/seed.js",
     "test": "node --test test/*.test.js",
     "test:vps": "node test/vps-smoke.mjs"
