@@ -68,5 +68,71 @@ test('coalesces slow mouse movement so a subsequent click is not dropped',async(
   socket.emit('message',Buffer.from(JSON.stringify({type:'click',x:20,y:20})),false);
   const session=[...controller.entries.values()][0];assert.equal(session.pendingCount,2);
   await until(()=>!!finishMove);finishMove();await until(()=>clicks===1);
+  assert.deepEqual(controller.snapshots()[0].diagnostics,{clicksQueued:1,clicksDelivered:1,clicksFailed:0,clicksRejected:0,framesReceived:0,framesQueued:0,framesDropped:0});
  }finally{finishMove?.();await controller.stop()}
+});
+test('preserves clicks beyond the regular input queue limit and reports hard-limit overflow',async()=>{
+ let finishFirst,clicks=0;
+ const store={async create(){},async updateOne(){}};
+ const browser=new EventEmitter();browser.connected=true;browser.process=()=>null;browser.close=async()=>{browser.connected=false;browser.emit('disconnected')};
+ const remote={context:{id:'context'},page:{mouse:{click:async()=>{if(clicks===0)await new Promise(r=>{finishFirst=r});clicks++}}},async close(){},async navigate(){}};
+ const controller=new Manager({sessionStore:store,linkStore:store,logger:async()=>{},egressFactory:async()=>({url:'http://localhost:1',close:async()=>{}}),launch:async()=>browser,open:async()=>remote});
+ const socket=new Socket(),link={_id:'link',originalUrl:'https://www.google.com/search?q=x'};
+ try{
+  await controller.attach(socket,link,'visitor','tab');await until(()=>[...controller.entries.values()][0]?.remote);
+  for(let i=0;i<16;i++)socket.emit('message',Buffer.from(JSON.stringify({type:'click',x:i,y:i})),false);
+  const session=[...controller.entries.values()][0];assert.equal(session.pendingCount,16);
+  socket.emit('message',Buffer.from('{"type":"click","x":20,"y":20}'),false);
+  assert.equal(session.diagnostics.clicksRejected,1);
+  assert(socket.messages.some(m=>typeof m==='string'&&JSON.parse(m).message==='Remote browser is busy. This input was not sent; wait and try again.'));
+  await until(()=>!!finishFirst);
+  finishFirst();await until(()=>clicks===16);
+  assert.equal(session.diagnostics.clicksDelivered,16);
+ }finally{finishFirst?.();await controller.stop()}
+});
+test('reports failed click delivery without exposing the underlying error',async()=>{
+ const events=[];const store={async create(){},async updateOne(){}};
+ const browser=new EventEmitter();browser.connected=true;browser.process=()=>null;browser.close=async()=>{browser.connected=false;browser.emit('disconnected')};
+ const remote={context:{id:'context'},page:{mouse:{click:async()=>{throw Error('captcha-response-token')}}},async close(){},async navigate(){}};
+ const controller=new Manager({sessionStore:store,linkStore:store,logger:async(event,data)=>events.push({event,data}),egressFactory:async()=>({url:'http://localhost:1',close:async()=>{}}),launch:async()=>browser,open:async()=>remote});
+ const socket=new Socket(),link={_id:'link',originalUrl:'https://www.google.com/search?q=x'};
+ try{
+  await controller.attach(socket,link,'visitor','tab');await until(()=>[...controller.entries.values()][0]?.remote);
+  socket.emit('message',Buffer.from('{"type":"click","x":20,"y":20}'),false);
+  const session=[...controller.entries.values()][0];await until(()=>session.diagnostics.clicksFailed===1);
+  const failure=events.find(item=>item.event==='session.input-failure');
+  assert.equal(failure.data.details,'click');assert(!JSON.stringify(failure).includes('captcha-response-token'));
+  assert.equal(session.diagnostics.clicksQueued,1);assert.equal(session.diagnostics.clicksDelivered,0);
+  assert(socket.messages.some(message=>typeof message==='string'&&JSON.parse(message).type==='notice'&&JSON.parse(message).message==='Remote browser could not process the last input. Wait and try again.'));
+ }finally{await controller.stop()}
+});
+test('records page state and verification failure without storing page text',async()=>{
+ const events=[];const store={async create(){},async updateOne(){}};
+ const browser=new EventEmitter();browser.connected=true;browser.process=()=>null;browser.close=async()=>{browser.connected=false;browser.emit('disconnected')};
+ const remote={context:{id:'context'},async close(){},async navigate(){}};
+ const controller=new Manager({sessionStore:store,linkStore:store,logger:async(event,data)=>events.push({event,data}),egressFactory:async()=>({url:'http://localhost:1',close:async()=>{}}),launch:async()=>browser,open:async(b,{onStatus,onDiagnostic})=>{onStatus('verification','page-token-must-not-be-logged');onStatus('verification','duplicate-status');onDiagnostic('verification-resource-failure','HTTP 429');return remote}});
+ const socket=new Socket(),link={_id:'link',originalUrl:'https://www.google.com/search?q=x'};
+ try{
+  await controller.attach(socket,link,'visitor','tab');await until(()=>[...controller.entries.values()][0]?.remote);
+  const status=events.find(item=>item.event==='session.page-status');
+  const failure=events.find(item=>item.event==='session.verification-resource-failure');
+  assert.equal(status.data.details,'verification');assert.equal(failure.data.details,'HTTP 429');
+  assert.equal(events.filter(item=>item.event==='session.page-status').length,1);
+  assert(!JSON.stringify(events).includes('page-token-must-not-be-logged'));
+ }finally{await controller.stop()}
+});
+test('counts frames queued, dropped under backpressure, and replayed after reconnect',async()=>{
+ let emitFrame,contexts=0;const store={async create(){},async updateOne(){}};
+ const browser=new EventEmitter();browser.connected=true;browser.process=()=>null;browser.close=async()=>{browser.connected=false;browser.emit('disconnected')};
+ const controller=new Manager({sessionStore:store,linkStore:store,logger:async()=>{},egressFactory:async()=>({url:'http://localhost:1',close:async()=>{}}),launch:async()=>browser,open:async(b,{onFrame})=>{contexts++;emitFrame=onFrame;return {context:{id:'context'},async close(){},async navigate(){}}}});
+ const link={_id:'link',originalUrl:'https://www.google.com/search?q=x'},socket=new Socket();
+ try{
+  await controller.attach(socket,link,'visitor','tab');await until(()=>[...controller.entries.values()][0]?.remote);
+  const session=[...controller.entries.values()][0];
+  emitFrame(Buffer.from('frame-1'));socket.bufferedAmount=1_500_000;emitFrame(Buffer.from('frame-2'));
+  assert.equal(session.diagnostics.framesReceived,2);assert.equal(session.diagnostics.framesQueued,1);assert.equal(session.diagnostics.framesDropped,1);
+  socket.close();const reconnected=new Socket();await controller.attach(reconnected,link,'visitor','tab');
+  assert.equal(contexts,1);assert.equal(session.diagnostics.framesQueued,2);
+  assert(reconnected.messages.some(message=>Buffer.isBuffer(message)&&message.toString()==='frame-2'));
+ }finally{await controller.stop()}
 });

@@ -1,6 +1,9 @@
 import puppeteer from 'puppeteer-core';
 import {isSearchUrl,isResourceUrl} from '../utils/policy.js';
 export const VIEW={width:1280,height:800};
+export function isVerificationResource(value){
+ try{const url=new URL(value);return url.protocol==='https:'&&url.pathname.startsWith('/recaptcha/')&&['google.com','www.google.com','www.gstatic.com'].includes(url.hostname)}catch{return false}
+}
 export function pageStatus({url,status,hasCaptcha,unusualTraffic}){
  if(hasCaptcha)return {state:'verification',message:'Google requires verification. Complete the challenge in the remote page to continue.'};
  let restriction=false;try{restriction=new URL(url).pathname.startsWith('/sorry')}catch{}
@@ -12,7 +15,7 @@ export async function launchChrome({path,noSandbox=false,extraArgs=[]}){
  return puppeteer.launch({executablePath:path,headless:true,pipe:true,defaultViewport:VIEW,timeout:20000,ignoreDefaultArgs:['--disable-popup-blocking'],
  args:['--disable-background-networking','--disable-sync','--disable-quic','--dns-prefetch-disable','--disable-dev-shm-usage','--disable-extensions','--no-first-run',...(noSandbox?['--no-sandbox','--disable-setuid-sandbox']:[]),...extraArgs]});
 }
-export async function openContext(browser,{onFrame,onStatus,jpegQuality=78,policy={navigation:isSearchUrl,resource:isResourceUrl}}){
+export async function openContext(browser,{onFrame,onStatus,onDiagnostic,jpegQuality=78,policy={navigation:isSearchUrl,resource:isResourceUrl}}){
  const context=await browser.createBrowserContext({downloadBehavior:{policy:'deny'}});
  try{
  const page=await context.newPage();await page.setViewport(VIEW);await page.setBypassServiceWorker(true);
@@ -30,11 +33,13 @@ export async function openContext(browser,{onFrame,onStatus,jpegQuality=78,polic
  const responses=new Map();let inspection=0,lastInspection='';
  page.on('response',response=>{
   const request=response.request();
+  if(response.status()>=400&&isVerificationResource(response.url()))onDiagnostic?.('verification-resource-failure','HTTP '+response.status());
   if(request.isNavigationRequest()&&request.frame()===page.mainFrame()){
    responses.set(response.url(),response.status());
    if(responses.size>20)responses.delete(responses.keys().next().value);
   }
  });
+ page.on('requestfailed',request=>{if(isVerificationResource(request.url()))onDiagnostic?.('verification-resource-network-failure','no-http-status')});
  async function inspect(){
   const id=++inspection,url=page.url();
   if(!policy.navigation(url,{initial:false}))return;
@@ -53,7 +58,7 @@ export async function openContext(browser,{onFrame,onStatus,jpegQuality=78,polic
  page.on('framenavigated',frame=>{if(frame!==page.mainFrame()&&/\/recaptcha\//.test(frame.url()))void inspect()});
  const cdp=await page.createCDPSession();
  cdp.on('Page.screencastFrame',({data,sessionId})=>{
-  void cdp.send('Page.screencastFrameAck',{sessionId}).catch(()=>{});
+  void cdp.send('Page.screencastFrameAck',{sessionId}).catch(()=>onDiagnostic?.('frame-ack-failure','cdp'));
   try{onFrame?.(Buffer.from(data,'base64'))}catch{}
  });
  await cdp.send('Page.enable');

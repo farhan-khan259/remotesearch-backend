@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isSearchUrl,isResourceUrl,validDomain,shortCodeValid} from '../src/utils/policy.js';
 import {escapeRegex,parse} from '../src/utils/http.js';
-import {validateInput,pageStatus} from '../src/browser/chrome.js';
+import {validateInput,pageStatus,isVerificationResource} from '../src/browser/chrome.js';
 const real='https://www.google.com/search?q=apkgames&oq=ap&client=ms-android-transsion&sourceid=chrome-mobile&ie=UTF-8';
 test('accepts exact allowed Google Search URL with existing parameters',()=>{assert(isSearchUrl(real));assert(isSearchUrl('https://google.com/search?q=hello%20world'));assert(isSearchUrl('https://www.google.com/search?q=a&tbm=isch'))});
 test('rejects SSRF, deceptive hosts, credentials, non-search and non-HTTPS destinations',()=>{
@@ -27,4 +27,9 @@ test('recognizes challenges and restrictions without marking them as solved',()=
  assert.equal(pageStatus({url:'https://www.google.com/search?q=x',status:403}).state,'restricted');
  assert.equal(pageStatus({url:'https://www.google.com/search?q=x',status:200,unusualTraffic:true}).state,'restricted');
  assert.equal(pageStatus({url:'https://www.google.com/search?q=x',status:200}).state,'ready');
+});
+test('identifies only HTTPS Google reCAPTCHA resources for sanitized failure diagnostics',()=>{
+ assert(isVerificationResource('https://www.google.com/recaptcha/api2/anchor?k=token'));
+ assert(isVerificationResource('https://www.gstatic.com/recaptcha/releases/abc/script.js'));
+ for(const url of ['http://www.google.com/recaptcha/api2/anchor','https://google.com/search?q=recaptcha','https://www.google.com.evil.test/recaptcha/api2/anchor','https://evil.test/recaptcha/api2/anchor'])assert.equal(isVerificationResource(url),false,url);
 });

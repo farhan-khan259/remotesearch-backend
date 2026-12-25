@@ -15,6 +15,7 @@ export async function resolveLink(code,host){
 }
 const r=Router();const limit=rateLimit({windowMs:60000,limit:20,standardHeaders:'draft-8',legacyHeaders:false});
 r.get('/:code',async(req,res)=>{const l=await resolveLink(req.params.code,req.get('host'));if(!l)throw fail(404,'This short link does not exist or has been disabled.');res.json({code:l.shortCode,status:'active'})});
+r.get('/:code/redirect',async(req,res)=>{const l=await resolveLink(req.params.code,req.get('host'));if(!l)throw fail(404,'This short link does not exist or has been disabled.');await Link.updateOne({_id:l._id},{$inc:{clickCount:1}});res.redirect(302,l.originalUrl)});
 r.post('/:code/session',limit,async(req,res)=>{
  const {tab}=parse(z.object({tab:z.string().uuid()}),req.body);
  const l=await resolveLink(req.params.code,req.get('host'));if(!l)throw fail(404,'Short link unavailable');

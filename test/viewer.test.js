@@ -25,13 +25,13 @@ test('compiled viewer retains short URL while drawing real remote frames and sen
    remote=await openContext(browser,{policy:{navigation:u=>u===fixture,resource:u=>u===fixture},onFrame:frame=>ws.readyState===1&&ws.send(frame),onStatus:(state,message)=>ws.readyState===1&&ws.send(JSON.stringify({type:'status',state,message}))});
    let input=Promise.resolve();ws.on('message',raw=>{const msg=JSON.parse(raw.toString());input=input.then(()=>applyInput(remote,msg)).catch(()=>{})});await remote.navigate(fixture)
   }}});
-  visitor=await browser.newPage();await visitor.goto(base+'/Abcd1234');
+  visitor=await browser.newPage();await visitor.goto(base+'/viewer/Abcd1234');
   await visitor.waitForFunction(()=>document.querySelector('.status')?.textContent?.trim()==='ready',{timeout:10000});await visitor.waitForSelector('canvas:not(.hidden-canvas)');
-  assert.equal(new URL(visitor.url()).pathname,'/Abcd1234');
+  assert.equal(new URL(visitor.url()).pathname,'/viewer/Abcd1234');
   const point=await remote.page.$eval('#field',e=>{const r=e.getBoundingClientRect();return{x:(r.x+r.width/2)/1280,y:(r.y+r.height/2)/800}});
   const rect=await visitor.$eval('canvas',e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}});
   await visitor.mouse.click(rect.x+point.x*rect.w,rect.y+point.y*rect.h);await sleep(200);await visitor.keyboard.type('test123',{delay:25});
   for(let i=0;i<60&&await remote.page.$eval('#field',e=>e.value)!=='test123';i++)await sleep(100);
-  assert.equal(await remote.page.$eval('#field',e=>e.value),'test123');assert.equal(new URL(visitor.url()).pathname,'/Abcd1234');
+  assert.equal(await remote.page.$eval('#field',e=>e.value),'test123');assert.equal(new URL(visitor.url()).pathname,'/viewer/Abcd1234');
  }finally{await visitor?.close();await remote?.close();g?.close();await browser?.close();await new Promise(r=>server.close(r))}
 });

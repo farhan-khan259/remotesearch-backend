@@ -38,8 +38,10 @@ test('viewer resumes a manually verified fixture across refresh and disconnectio
   g=gateway(server,{originCheck:async(o,h)=>o===base&&h===host,resolve:async code=>code==='Abcd1234'?{_id:'link',originalUrl:fixture}:null,controller});
   client=await browser.createBrowserContext();const page=await client.newPage();
   await page.evaluateOnNewDocument(()=>{const Original=window.WebSocket;window.WebSocket=class extends Original{constructor(...args){super(...args);window.testSocket=this}}});
-  await page.goto(base+'/Abcd1234');
+  await page.goto(base+'/viewer/Abcd1234');
   await page.waitForFunction(()=>document.querySelector('.status')?.textContent==='verification',{timeout:15000});
+  await page.waitForFunction(()=>document.querySelector('.remote-canvas:not(.hidden-canvas)'));
+  if(process.env.TEST_VIEWER_SCREENSHOT)await page.screenshot({path:process.env.TEST_VIEWER_SCREENSHOT,fullPage:true});
   const session=[...controller.entries.values()][0],remote=session.remote,contextId=remote.context.id;
   await remote.page.evaluate(()=>{window.savedChallenge=document.querySelector('.g-recaptcha');window.savedChallenge.remove()});
   await page.waitForFunction(()=>document.querySelector('.status')?.textContent==='restricted',{timeout:5000});
@@ -72,10 +74,10 @@ test('viewer resumes a manually verified fixture across refresh and disconnectio
   await eventually(async()=>await remote.page.$eval('#text',e=>e.value)==='manual input');
   await clickRemote('#check');await eventually(async()=>await remote.page.$eval('#check',e=>e.checked));
   await clickRemote('#submit');await page.waitForFunction(()=>document.querySelector('.status')?.textContent==='ready',{timeout:10000});
-  assert.equal(new URL(page.url()).pathname,'/Abcd1234');assert.match(remote.page.url(),/fixture\/verified/);
+  assert.equal(new URL(page.url()).pathname,'/viewer/Abcd1234');assert.match(remote.page.url(),/fixture\/verified/);
   assert.equal([...controller.entries.values()][0].remote.context.id,contextId);
   assert.deepEqual(await remote.page.evaluate(()=>[document.cookie,localStorage.getItem('fixture'),sessionStorage.getItem('fixture')]),['visitor_cookie=one','local','session']);
-  other=await browser.createBrowserContext();const otherPage=await other.newPage();await otherPage.goto(base+'/Abcd1234');
+  other=await browser.createBrowserContext();const otherPage=await other.newPage();await otherPage.goto(base+'/viewer/Abcd1234');
   await otherPage.waitForFunction(()=>document.querySelector('.status')?.textContent==='verification',{timeout:15000});
   assert.equal(controller.entries.size,2);
   const otherSession=[...controller.entries.values()].find(s=>s!==session);
