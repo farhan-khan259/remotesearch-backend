@@ -1,0 +1,27 @@
+{
+  "name": "@remote-search/backend",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node init && node src/server.js",
+    "dev": "node init && node --watch src/server.js",
+    "seed": "node src/seed.js",
+    "test": "node --test test/*.test.js",
+    "test:vps": "node test/vps-smoke.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "ipaddr.js": "^1.9.1",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.18.0",
+    "puppeteer-core": "^24.20.0",
+    "ws": "^8.18.3",
+    "zod": "^3.25.76"
+  }
+}
